@@ -107,8 +107,8 @@
   :group 'emacspeak-agent-shell)
 
 (defcustom emacspeak-agent-shell-speak-permissions t
-  "Whether to speak permission requests immediately.
-When t, permission requests are spoken as soon as they appear."
+  "Whether to speak permission requests and question forms immediately.
+When t, they are spoken as soon as they appear."
   :type 'boolean
   :group 'emacspeak-agent-shell)
 
@@ -491,6 +491,9 @@ a timer created by an older loaded version.")
 
 (defvar-local emacspeak-agent-shell--permission-response-subscription nil
   "Subscription token for permission response events in this shell.")
+
+(defvar-local emacspeak-agent-shell--elicitation-subscription nil
+  "Subscription token for question form events in this shell.")
 
 (defvar-local emacspeak-agent-shell--permission-action-cache nil
   "Hash table mapping pending permission requests to normalized actions.")
@@ -1282,6 +1285,40 @@ the body retains semantic faces and omits markup that is no longer displayed."
                #'emacspeak-agent-shell--permission-event-cleanup t)
   (remove-hook 'change-major-mode-hook
                #'emacspeak-agent-shell--permission-event-cleanup t))
+
+(defun emacspeak-agent-shell--elicitation-announcement (event)
+  "Return the announcement for question form EVENT."
+  (let ((question (map-nested-elt event '(:data :message))))
+    (setq question (and (stringp question)
+                        (string-trim (substring-no-properties question))))
+    (if (and question (not (string-empty-p question)))
+        (concat "Question. " question)
+      "Question.")))
+
+(defun emacspeak-agent-shell--handle-elicitation-request (event)
+  "Interrupt current speech and announce question form EVENT.
+agent-shell moves point onto a new form without speaking it."
+  (when emacspeak-agent-shell-speak-permissions
+    (dtk-stop)
+    (emacspeak-agent-shell--deliver-announcement
+     'ask-question
+     (emacspeak-agent-shell--elicitation-announcement event))))
+
+(defun emacspeak-agent-shell--elicitation-event-setup ()
+  "Subscribe the current agent-shell buffer to question form events."
+  (unless emacspeak-agent-shell--elicitation-subscription
+    (setq emacspeak-agent-shell--elicitation-subscription
+          (agent-shell-subscribe-to
+           :shell-buffer (current-buffer)
+           :event 'elicitation-request
+           :on-event #'emacspeak-agent-shell--handle-elicitation-request))))
+
+(defun emacspeak-agent-shell--elicitation-event-cleanup ()
+  "Remove the current buffer's question form subscription."
+  (when emacspeak-agent-shell--elicitation-subscription
+    (agent-shell-unsubscribe
+     :subscription emacspeak-agent-shell--elicitation-subscription)
+    (setq emacspeak-agent-shell--elicitation-subscription nil)))
 
 (defun emacspeak-agent-shell--speak-agent-error (event)
   "Announce the ACP error described by lifecycle EVENT."
@@ -4066,6 +4103,7 @@ it reconnects."
             #'emacspeak-agent-shell--buffer-cleanup nil t)
   (emacspeak-agent-shell--response-section-setup)
   (emacspeak-agent-shell--permission-event-setup)
+  (emacspeak-agent-shell--elicitation-event-setup)
   (emacspeak-agent-shell--lifecycle-event-setup)
   (emacspeak-agent-shell--tool-call-event-setup)
   (emacspeak-agent-shell--table-navigation-setup))
@@ -4076,6 +4114,7 @@ it reconnects."
   (emacspeak-agent-shell--cancel-pending-speech)
   (setq emacspeak-agent-shell--pending-bodies nil)
   (emacspeak-agent-shell--permission-event-cleanup)
+  (emacspeak-agent-shell--elicitation-event-cleanup)
   (emacspeak-agent-shell--lifecycle-event-cleanup)
   (emacspeak-agent-shell--tool-call-event-cleanup)
   (emacspeak-agent-shell--table-navigation-cleanup)

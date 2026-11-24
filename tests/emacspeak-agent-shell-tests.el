@@ -1623,6 +1623,76 @@ Return speech events plus the target character.  DIRECTION is `forward' or
       (when (buffer-live-p buffer)
         (kill-buffer buffer)))))
 
+(defun emacspeak-agent-shell-test--ask (message)
+  "Raise a one-field form asking MESSAGE through agent-shell's own handler.
+Must run in a buffer holding a stand-in `agent-shell--state'."
+  (require 'agent-shell-elicitation)
+  (cl-letf (((symbol-function 'agent-shell--update-fragment) #'ignore)
+            ((symbol-function 'agent-shell-viewport--buffer) #'ignore)
+            ((symbol-function 'agent-shell--append-transcript) #'ignore)
+            ((symbol-function 'agent-shell--start-idle-timer) #'ignore)
+            ((symbol-function 'agent-shell--sync-system-sleep) #'ignore)
+            ((symbol-function 'acp-send-response) #'ignore))
+    (agent-shell-elicitation--on-create-request
+     :state agent-shell--state
+     :acp-request `((id . 7)
+                    (method . "elicitation/create")
+                    (params . ((mode . "form")
+                               (sessionId . "session-1")
+                               ,@(when message `((message . ,message)))
+                               (requestedSchema
+                                . ((type . "object")
+                                   (properties
+                                    . ((branch . ((type . "string")))))))))))))
+
+(ert-deftest emacspeak-agent-shell-question-form-is-announced ()
+  "A form interrupts and is announced with its question, once per setup."
+  (let ((buffer (generate-new-buffer " *agent-shell-form-test*")))
+    (unwind-protect
+        (with-current-buffer buffer
+          (setq major-mode 'agent-shell-mode)
+          (setq-local agent-shell--state
+                      (list (cons :buffer buffer)
+                            (cons :client 'test-client)
+                            (cons :tool-calls nil)
+                            (cons :elicitations nil)
+                            (cons :active-requests nil)
+                            (cons :event-subscriptions nil)
+                            (cons :last-entry-type nil)))
+          (emacspeak-agent-shell--elicitation-event-setup)
+          (emacspeak-agent-shell--elicitation-event-setup)
+          (should
+           (equal (emacspeak-agent-shell-test--capture-events
+                    (emacspeak-agent-shell-test--ask " Which branch? "))
+                  '((stop nil)
+                    (icon ask-question)
+                    (speak "Question. Which branch?"))))
+          (should
+           (equal (emacspeak-agent-shell-test--capture-events
+                    (cl-letf (((symbol-function
+                                'emacspeak-agent-shell--session-focused-p)
+                               #'ignore)
+                              ((symbol-function
+                                'emacspeak-agent-shell--session-label)
+                               (lambda () "Claude")))
+                      (emacspeak-agent-shell-test--ask nil)))
+                  '((stop nil)
+                    (notify-icon ask-question)
+                    (notify "Claude. Question."))))
+          (emacspeak-agent-shell--elicitation-event-cleanup)
+          (should-not emacspeak-agent-shell--elicitation-subscription)
+          (should-not (map-elt agent-shell--state :event-subscriptions)))
+      (kill-buffer buffer))))
+
+(ert-deftest emacspeak-agent-shell-question-form-can-be-disabled ()
+  "Turning permission speech off silences forms too."
+  (let ((emacspeak-agent-shell-speak-permissions nil))
+    (should-not
+     (emacspeak-agent-shell-test--capture-events
+       (emacspeak-agent-shell--handle-elicitation-request
+        '((:event . elicitation-request)
+          (:data (:message . "Which branch?"))))))))
+
 (ert-deftest emacspeak-agent-shell-permission-announcement-can-be-disabled ()
   "Disabling permission speech should leave a pending response untouched."
   (let ((emacspeak-agent-shell-speak-permissions nil))
@@ -4268,7 +4338,7 @@ That is an empty prompt, and a submission held back while reconnecting."
             (setq-local emacspeak-agent-shell--pending-speech-timer timer))
           (emacspeak-agent-shell-enable)
           (with-current-buffer buffer
-            (should (= 4 (length (map-elt
+            (should (= 5 (length (map-elt
                                   agent-shell--state
                                   :event-subscriptions))))
             (should (memq #'emacspeak-agent-shell--buffer-cleanup
@@ -4293,6 +4363,7 @@ That is an empty prompt, and a submission held back while reconnecting."
             (should-not emacspeak-agent-shell--permission-subscription)
             (should-not
              emacspeak-agent-shell--permission-response-subscription)
+            (should-not emacspeak-agent-shell--elicitation-subscription)
             (should-not emacspeak-agent-shell--permission-action-cache)
             (should-not emacspeak-agent-shell--lifecycle-subscription)
             (should-not emacspeak-agent-shell--tool-call-subscription)
