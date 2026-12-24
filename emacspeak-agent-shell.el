@@ -65,7 +65,12 @@
 (cl-declaim  (optimize  (safety 0) (speed 3)))
 (require 'emacspeak-preamble)
 (require 'agent-shell)
+(require 'cursor-sensor)
 (require 'shell-maker)
+
+(defvar agent-shell-markdown--active-table-cell-overlays)
+(defvar agent-shell-ui-fragment-map)
+(defvar emacspeak-speak-messages)
 
 (declare-function agent-shell--context-usage-face
                   "agent-shell-usage" (percentage))
@@ -401,59 +406,76 @@ icon's text properties so its status voice remains available to Emacspeak."
       (emacspeak-agent-shell--replace-status-icons-for-speech text)
     text))
 
-(defconst emacspeak-agent-shell--vertical-toggle-hint-regexp
-  "\\`Press RET to toggle\\'"
-  "Exact message pattern for agent-shell's collapsible-label cursor sensor.")
+;; agent-shell says what a key does at point with a message from a cursor
+;; sensor, after the command that moved there has spoken.  Emacspeak sends
+;; messages to the notification stream, so the hint talked over the text.
 
-(defvar-local emacspeak-agent-shell--saved-message-filter nil
-  "Saved local-state flag and value for `ems--message-filter'.")
+(defun emacspeak-agent-shell--hint-icon-p (position)
+  "Return non-nil when a hint at POSITION should be marked with an icon.
+Permission choices are spoken with their keys, and a fold label met while
+moving by line is already recognizable from the line."
+  (not (or (get-text-property position 'agent-shell-permission-button)
+           (and (memq this-command '(next-line previous-line))
+                (eq (get-char-property position 'keymap)
+                    agent-shell-ui-fragment-map)))))
 
-(defun emacspeak-agent-shell--restore-message-filter ()
-  "Restore the message filter saved before vertical motion."
-  (when emacspeak-agent-shell--saved-message-filter
-    (let ((was-local
-           (car emacspeak-agent-shell--saved-message-filter))
-          (value
-           (cdr emacspeak-agent-shell--saved-message-filter)))
-      (setq emacspeak-agent-shell--saved-message-filter nil)
-      (if was-local
-          (setq-local ems--message-filter value)
-        (kill-local-variable 'ems--message-filter)))))
+(defadvice cursor-sensor--detect (around emacspeak pre act comp)
+  "Mark an agent-shell hint with an icon instead of speaking it."
+  (let ((window (or (ad-get-arg 0) (selected-window))))
+    (with-current-buffer (window-buffer window)
+      (if (not (derived-mode-p 'agent-shell-mode
+                               'agent-shell-viewport-view-mode
+                               'agent-shell-viewport-edit-mode))
+          ad-do-it
+        (let ((shown (current-message)))
+          (let ((emacspeak-speak-messages nil)) ad-do-it)
+          (when (and (current-message)
+                     (not (equal shown (current-message)))
+                     (eq window (selected-window))
+                     (emacspeak-agent-shell--hint-icon-p
+                      (window-point window)))
+            (emacspeak-icon 'doc)))))))
 
-(defun emacspeak-agent-shell--filter-vertical-toggle-hint ()
-  "Temporarily filter the redundant action hint before vertical motion.
-Normal Emacspeak line speech describes the collapsible label.  Keep
-agent-shell's cursor-sensor message visible, but filter its exact text from
-speech until the cursor sensor has run from `post-command-hook'."
-  (when (memq this-command '(next-line previous-line))
-    (emacspeak-agent-shell--restore-message-filter)
-    (setq emacspeak-agent-shell--saved-message-filter
-          (cons (local-variable-p 'ems--message-filter)
-                ems--message-filter))
-    (setq-local
-     ems--message-filter
-     (if (stringp ems--message-filter)
-         (concat "\\(?:" ems--message-filter "\\|"
-                 emacspeak-agent-shell--vertical-toggle-hint-regexp
-                 "\\)")
-       emacspeak-agent-shell--vertical-toggle-hint-regexp))))
+(defadvice agent-shell-markdown--handle-point-in-table
+    (around emacspeak pre act comp)
+  "Leave out the hint that a table cell can be copied.
+It is the same in every cell, so an icon would only mark each move."
+  (let ((emacspeak-speak-messages nil)) ad-do-it))
 
-(defun emacspeak-agent-shell--vertical-toggle-hint-setup ()
-  "Install buffer-local filtering for vertical collapsible-label entry."
-  (add-hook 'pre-command-hook
-            #'emacspeak-agent-shell--filter-vertical-toggle-hint nil t)
-  ;; Cursor sensors run from `post-command-hook'.  Restore afterward so
-  ;; non-arrow entry still speaks the action hint.
-  (add-hook 'post-command-hook
-            #'emacspeak-agent-shell--restore-message-filter t t))
+(defun emacspeak-agent-shell--hint-at-point ()
+  "Show the hint for what is at point and return it, or nil if none.
+What gives the hints is run again because agent-shell keeps no record of
+what was said."
+  (let ((emacspeak-speak-messages nil)
+        (message-log-max nil))
+    (message nil)
+    (dolist (sensor (get-char-property (point) 'cursor-sensor-functions))
+      (funcall sensor (selected-window) (point) 'entered))
+    (unless (current-message)
+      ;; The hint is given only for a cell not yet highlighted.
+      (mapc #'delete-overlay agent-shell-markdown--active-table-cell-overlays)
+      (setq agent-shell-markdown--active-table-cell-overlays nil)
+      (agent-shell-markdown--handle-point-in-table))
+    (current-message)))
 
-(defun emacspeak-agent-shell--vertical-toggle-hint-cleanup ()
-  "Remove vertical collapsible-label filtering from the current buffer."
-  (emacspeak-agent-shell--restore-message-filter)
-  (remove-hook 'pre-command-hook
-               #'emacspeak-agent-shell--filter-vertical-toggle-hint t)
-  (remove-hook 'post-command-hook
-               #'emacspeak-agent-shell--restore-message-filter t))
+(defun emacspeak-agent-shell-speak-hint (&optional describe-button)
+  "Speak what can be done at point, and any help text there.
+With prefix DESCRIBE-BUTTON, run `display-local-help' as usual."
+  (interactive "P")
+  (if describe-button
+      (display-local-help nil t)
+    (let ((hint (emacspeak-agent-shell--hint-at-point))
+          (help (help-at-pt-kbd-string)))
+      ;; A link's help repeats its hint, and a permission choice's help is
+      ;; its label.
+      (when (and hint help
+                 (or (get-text-property (point) 'agent-shell-permission-button)
+                     (string-search (downcase help) (downcase hint))))
+        (setq help nil))
+      (dtk-speak
+       (if (or hint help)
+           (string-join (delq nil (list hint help)) ". ")
+         "No hint here")))))
 
 (defvar emacspeak-agent-shell--pending-speech-timer nil
   "Legacy timer left by pause-based response speech.
@@ -951,7 +973,10 @@ selects the configured foreground or background level."
   (define-key emacspeak-agent-shell--speech-control-map (kbd "]")
               #'emacspeak-agent-shell-next-block-at-point)
   (define-key emacspeak-agent-shell--speech-control-map (kbd "[")
-              #'emacspeak-agent-shell-previous-block-at-point))
+              #'emacspeak-agent-shell-previous-block-at-point)
+  (define-key emacspeak-agent-shell--speech-control-map
+              [remap display-local-help]
+              #'emacspeak-agent-shell-speak-hint))
 
 (emacspeak-agent-shell--install-speech-control-bindings)
 
@@ -3410,7 +3435,6 @@ Return nil when that logical cell does not exist."
 (defun emacspeak-agent-shell--table-navigation-setup ()
   "Install contextual Markdown table navigation in the current buffer."
   (setq emacspeak-agent-shell--speech-control-active t)
-  (emacspeak-agent-shell--vertical-toggle-hint-setup)
   (add-hook 'pre-command-hook
             #'emacspeak-agent-shell--table-navigation-pre-command nil t)
   (add-hook 'post-command-hook
@@ -3427,7 +3451,6 @@ Return nil when that logical cell does not exist."
 
 (defun emacspeak-agent-shell--table-navigation-cleanup ()
   "Remove contextual Markdown table navigation from the current buffer."
-  (emacspeak-agent-shell--vertical-toggle-hint-cleanup)
   (setq emacspeak-agent-shell--speech-control-active nil
         emacspeak-agent-shell--table-navigation-active nil
         emacspeak-agent-shell--table-navigation-table-start nil
@@ -4131,6 +4154,8 @@ it reconnects."
   '((dtk-speak around)
     (emacspeak-speak-mode-line around)
     (emacspeak-speak-header-line around)
+    (cursor-sensor--detect around)
+    (agent-shell-markdown--handle-point-in-table around)
     (agent-shell after)
     (agent-shell-start after)
     (agent-shell-new-shell after)
@@ -4174,8 +4199,10 @@ it reconnects."
   (push '(agent-shell-viewport-compose-send-override around)
         emacspeak-agent-shell--advice-list))
 
-;; And one predating the shell's own submit cues.
-(dolist (function '(agent-shell-submit agent-shell-submit-override))
+;; And one predating the shell's own submit cues, or the quiet hints.
+(dolist (function '(agent-shell-submit agent-shell-submit-override
+                    cursor-sensor--detect
+                    agent-shell-markdown--handle-point-in-table))
   (unless (assq function emacspeak-agent-shell--advice-list)
     (push (list function 'around) emacspeak-agent-shell--advice-list)))
 

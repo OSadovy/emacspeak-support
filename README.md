@@ -157,6 +157,7 @@ These keys are installed in agent-shell shell and viewport buffers:
 | `]`, `[` | Repeat typed navigation, infer the type at point, or open the selector |
 | `C-c C-b` | Speak the complete fenced source block at point |
 | `C-c C-y` | Copy the fenced source body without its delimiters |
+| `C-h .` | Speak what can be done at point; the `doc` icon marks where there is something to hear |
 | `C-e m` | Speak the full semantic agent header and session state |
 
 Bare brackets retain normal insertion at the live prompt and in a viewport

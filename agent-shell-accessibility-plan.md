@@ -71,9 +71,10 @@ Completed so far:
   automatic focus speech remains plain;
 - semantic speech-only replacements for faced pending, in-progress, completed,
   and failed status icons, with customizable labels and no change to ordinary
-  ellipses; vertical arrow entry into a collapsible label also suppresses the
-  redundant spoken "Press RET to toggle" hint while leaving the visual message
-  and non-arrow action feedback intact;
+  ellipses;
+- agent-shell's "Press RET to ..." hints marked by the `doc` icon instead of
+  spoken over the text, and read with `C-h .`; permission choices, and fold
+  labels met while moving by line, get no icon;
 - completing-read transcript navigation by agent response, user prompt,
   thought, activity group, tool call, plan, permission, error, rendered table,
   or other block, with complete body speech, explicit boundaries,
@@ -369,9 +370,8 @@ to both existing and newly created shell buffers.
   decoration as if they were content.
 - Rendered status icons are replaced only in temporary speech copies, using
   their faces to distinguish semantic state.  Ordinary prose ellipses and the
-  visual buffer are unchanged.  Exact cursor-action hints may be filtered from
-  arrow-key speech when line speech already identifies the same object and
-  non-arrow entry retains the discoverable action.
+  visual buffer are unchanged.  Cursor-action hints are never spoken unasked:
+  an icon marks them and `C-h .` reads them.
 - Setting changes speak the selected value, not just "changed".  Session
   announcements include a short title or agent identity when ambiguity is
   possible.

@@ -61,7 +61,7 @@
 (defvar emacspeak-agent-shell-status-speech-labels)
 (defvar emacspeak-comint-autospeak)
 (defvar dtk-yank-excluded-properties)
-(defvar ems--message-filter)
+(defvar emacspeak-speak-messages)
 (defvar agent-shell--state)
 (defvar agent-shell-section-functions)
 (defvar agent-shell-header-style)
@@ -148,14 +148,8 @@
                   "emacspeak-agent-shell" ())
 (declare-function emacspeak-agent-shell--install-speech-control-bindings
                   "emacspeak-agent-shell" ())
-(declare-function emacspeak-agent-shell--filter-vertical-toggle-hint
-                  "emacspeak-agent-shell" ())
-(declare-function emacspeak-agent-shell--restore-message-filter
-                  "emacspeak-agent-shell" ())
-(declare-function emacspeak-agent-shell--vertical-toggle-hint-cleanup
-                  "emacspeak-agent-shell" ())
-(declare-function emacspeak-agent-shell--vertical-toggle-hint-setup
-                  "emacspeak-agent-shell" ())
+(declare-function emacspeak-agent-shell-speak-hint
+                  "emacspeak-agent-shell" (&optional describe-button))
 (declare-function emacspeak-agent-shell-next-block-of-type
                   "emacspeak-agent-shell" ())
 (declare-function emacspeak-agent-shell-next-block-at-point
@@ -1490,52 +1484,127 @@ Return speech events plus the target character.  DIRECTION is `forward' or
             agent-shell-viewport-view-mode-hook saved-viewport-view-hook)
       (emacspeak-agent-shell-test--restore-advice-state saved-advice))))
 
-(ert-deftest emacspeak-agent-shell-vertical-motion-silences-toggle-hint ()
-  "Arrowing should filter the toggle hint until cursor sensors have run."
-  (dolist (command '(next-line previous-line))
-    (with-temp-buffer
-      (setq major-mode 'agent-shell-mode)
-      (setq-local ems--message-filter "Decrypting")
-      (let ((this-command command))
-        (emacspeak-agent-shell--filter-vertical-toggle-hint))
-      (should (string-match-p ems--message-filter "Decrypting"))
-      (should (string-match-p ems--message-filter "Press RET to toggle"))
-      (emacspeak-agent-shell--restore-message-filter)
-      (should (equal ems--message-filter "Decrypting")))))
+(defmacro emacspeak-agent-shell-test--with-hint (hint properties &rest body)
+  "Run BODY at text whose cursor sensor echoes HINT, returning its events.
+PROPERTIES are added to that text.  A message counts as spoken when
+`emacspeak-speak-messages' is on, as in Emacspeak's own advice."
+  (declare (indent 2) (debug t))
+  `(save-window-excursion
+     (with-temp-buffer
+       (setq major-mode 'agent-shell-mode)
+       (switch-to-buffer (current-buffer))
+       (let ((emacspeak-speak-messages t)
+             (hint ,hint)
+             (echoed nil))
+         (insert "plain ")
+         (cursor-sensor--detect)
+         (insert (apply #'propertize "label"
+                        'cursor-sensor-functions
+                        (list (lambda (_window _position action)
+                                (when (eq action 'entered)
+                                  (message "%s" hint))))
+                        ,properties))
+         (goto-char 8)
+         (emacspeak-agent-shell-test--capture-events
+           (cl-letf (((symbol-function 'current-message) (lambda () echoed))
+                     ((symbol-function 'message)
+                      (lambda (format-string &rest arguments)
+                        (setq echoed
+                              (and format-string
+                                   (apply #'format format-string arguments)))
+                        (when (and echoed emacspeak-speak-messages)
+                          (dtk-notify echoed)))))
+             ,@body))))))
 
-(ert-deftest emacspeak-agent-shell-toggle-hint-filter-is-narrow ()
-  "Non-vertical commands should not alter the message filter."
-  (dolist (command '(forward-char agent-shell-next-item ignore))
-    (with-temp-buffer
-      (setq major-mode 'agent-shell-mode)
-      (setq-local ems--message-filter "original")
-      (let ((this-command command))
-        (emacspeak-agent-shell--filter-vertical-toggle-hint))
-      (should (equal ems--message-filter "original")))))
+(ert-deftest emacspeak-agent-shell-hint-is-an-icon-not-speech ()
+  "Entering text with a hint should play one icon and speak nothing."
+  (should
+   (equal (emacspeak-agent-shell-test--with-hint "Press RET to open: x" nil
+            (let ((this-command 'right-char))
+              (cursor-sensor--detect)
+              (cursor-sensor--detect)))
+          '((icon doc)))))
 
-(ert-deftest emacspeak-agent-shell-toggle-filter-restores-after-sensors ()
-  "Restore the original filter after agent-shell's cursor sensors run."
-  (with-temp-buffer
-    (cursor-sensor-mode 1)
-    (emacspeak-agent-shell--vertical-toggle-hint-setup)
+(ert-deftest emacspeak-agent-shell-hint-is-spoken-outside-agent-shell ()
+  "Cursor sensors elsewhere should keep Emacspeak's usual message speech."
+  (should
+   (equal (emacspeak-agent-shell-test--with-hint "Elsewhere" nil
+            (setq major-mode 'fundamental-mode)
+            (cursor-sensor--detect))
+          '((notify "Elsewhere")))))
+
+(ert-deftest emacspeak-agent-shell-permission-hint-has-no-icon ()
+  "A permission choice is spoken with its keys, so its hint adds nothing."
+  (should-not
+   (emacspeak-agent-shell-test--with-hint "Press RET or y to Allow"
+       '(agent-shell-permission-button t)
+     (cursor-sensor--detect))))
+
+(ert-deftest emacspeak-agent-shell-fold-hint-icon-depends-on-motion ()
+  "A fold label should have an icon except when moving by line."
+  (pcase-dolist (`(,command . ,expected)
+                 '((next-line) (previous-line)
+                   (agent-shell-next-item (icon doc))))
     (should
-     (< (seq-position post-command-hook #'cursor-sensor--detect)
-        (seq-position
-         post-command-hook
-         #'emacspeak-agent-shell--restore-message-filter)))
-    (kill-local-variable 'ems--message-filter)
-    (let ((this-command 'previous-line))
-      (emacspeak-agent-shell--filter-vertical-toggle-hint))
-    (should (local-variable-p 'ems--message-filter))
-    (emacspeak-agent-shell--restore-message-filter)
-    (should-not (local-variable-p 'ems--message-filter))
-    (emacspeak-agent-shell--vertical-toggle-hint-cleanup)
-    (should-not
-     (memq #'emacspeak-agent-shell--filter-vertical-toggle-hint
-           pre-command-hook))
-    (should-not
-     (memq #'emacspeak-agent-shell--restore-message-filter
-           post-command-hook))))
+     (equal (emacspeak-agent-shell-test--with-hint "Press RET to toggle"
+                (list 'keymap agent-shell-ui-fragment-map)
+              (let ((this-command command)) (cursor-sensor--detect)))
+            expected))))
+
+(ert-deftest emacspeak-agent-shell-speak-hint-reads-hint-and-help ()
+  "The hint command should speak each distinct piece of help once."
+  (pcase-dolist
+      (`(,hint ,properties ,expected)
+       '(("Press RET to open: https://x.org" (help-echo "Open: https://x.org")
+          "Press RET to open: https://x.org")
+         ("Press RET to pick this option" (help-echo "Preview text")
+          "Press RET to pick this option. Preview text")
+         ("Press RET or y to Allow"
+          (help-echo "Allow (y)" agent-shell-permission-button t)
+          "Press RET or y to Allow")))
+    ;; Twice, because Emacspeak drops a repeated message.
+    (should
+     (equal (emacspeak-agent-shell-test--with-hint hint properties
+              (emacspeak-agent-shell-speak-hint)
+              (emacspeak-agent-shell-speak-hint))
+            (list (list 'speak expected) (list 'speak expected))))))
+
+(ert-deftest emacspeak-agent-shell-speak-hint-without-one-says-so ()
+  "The hint command should answer where there is nothing to say."
+  (should
+   (equal (emacspeak-agent-shell-test--with-hint "Unused" nil
+            (goto-char 2)
+            (emacspeak-agent-shell-speak-hint))
+          '((speak "No hint here")))))
+
+(ert-deftest emacspeak-agent-shell-table-cell-hint-is-only-spoken-on-request ()
+  "Moving to a table cell should not speak its hint; asking should."
+  (save-window-excursion
+    (with-temp-buffer
+      (setq major-mode 'agent-shell-mode)
+      (switch-to-buffer (current-buffer))
+      (insert "| A | B |\n|---|---|\n| 1 | 2 |\n")
+      (agent-shell-markdown-replace-markup)
+      (goto-char (point-min))
+      (search-forward "1")
+      (backward-char)
+      (let ((emacspeak-speak-messages t)
+            (echoed nil))
+        (should
+         (equal
+          (emacspeak-agent-shell-test--capture-events
+            (cl-letf (((symbol-function 'current-message) (lambda () echoed))
+                      ((symbol-function 'message)
+                       (lambda (format-string &rest arguments)
+                         (setq echoed
+                               (and format-string
+                                    (apply #'format format-string arguments)))
+                         (when (and echoed emacspeak-speak-messages)
+                           (dtk-notify echoed)))))
+              (agent-shell-markdown--handle-point-in-table)
+              (should (equal echoed "Press RET to copy cell"))
+              (emacspeak-agent-shell-speak-hint)))
+          '((speak "Press RET to copy cell"))))))))
 
 (ert-deftest emacspeak-agent-shell-permission-fixture-is-urgent ()
   "A fixture permission should interrupt and be spoken in full."
