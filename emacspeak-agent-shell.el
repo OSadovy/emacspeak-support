@@ -69,8 +69,8 @@
 
 (declare-function agent-shell--context-usage-face
                   "agent-shell-usage" (percentage))
-(declare-function agent-shell-copy-source-block-at-point
-                  "agent-shell" (&optional pos))
+(declare-function agent-shell-markdown-copy-source-block-at-point
+                  "agent-shell-markdown" (&optional pos))
 (declare-function agent-shell-goto-last-interaction "agent-shell" ())
 (declare-function agent-shell-interaction-at-point "agent-shell" ())
 (declare-function agent-shell-markdown-source-block-at-point
@@ -314,12 +314,14 @@ and the labels say what they mark in words.")
 (defconst emacspeak-agent-shell--markdown-unvoiced-faces
   '(agent-shell-markdown-table-zebra
     agent-shell-markdown-table
+    agent-shell-markdown-table-active-cell
     agent-shell-markdown-list-marker
     agent-shell-markdown-list-done)
   "Agent-shell Markdown faces intentionally left without a voice.
 Zebra striping is purely visual and should not alter table data speech.
 The table face is the base of every table character, so a voice there
-would change every cell.  List markers are spoken as themselves, and a
+would change every cell, and the active cell is just where point is.
+List markers are spoken as themselves, and a
 completed item's checkbox already says it is done.")
 
 (voice-setup-add-map emacspeak-agent-shell--ui-face-voice-map)
@@ -2759,7 +2761,7 @@ Rendered tables and source blocks win ties with enclosing transcript blocks."
   (interactive)
   (let ((location (emacspeak-agent-shell--source-block-at-point)))
     (emacspeak-icon 'yank-object)
-    (agent-shell-copy-source-block-at-point
+    (agent-shell-markdown-copy-source-block-at-point
      (plist-get location :position))))
 
 (defun emacspeak-agent-shell--literal-character-input-p ()

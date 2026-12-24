@@ -2968,7 +2968,7 @@ Must run in a buffer holding a stand-in `agent-shell--state'."
           (call-interactively
            #'emacspeak-agent-shell-copy-source-block))
         '((icon yank-object)
-          (message "Copied code block"))))
+          (message "Code block copied"))))
       (should (equal (current-kill 0) "(message \"hello\")\n(+ 1 2)")))))
 
 (ert-deftest emacspeak-agent-shell-source-navigation-expands-parent ()
@@ -4254,7 +4254,7 @@ That is an empty prompt, and a submission held back while reconnecting."
            (face-list))
           (lambda (a b) (string< (symbol-name a) (symbol-name b))))))
     (should (equal configured current))
-    (should (= 20 (length configured)))
+    (should (= 21 (length configured)))
     (dolist (face configured)
       (should (facep face)))))
 

@@ -324,7 +324,7 @@ The component guides contain architecture, setup, and direct-test details:
 - Emacspeak.  The currently inspected Emacspeak release requires Emacs 29.1
   or later.
 - The target package for each enabled extension.
-- Current agent-shell declares Emacs 29.1, shell-maker 0.93.5, and ACP 0.13.1.
+- Current agent-shell declares Emacs 29.1, shell-maker 0.98.3, and ACP 0.21.1.
 - Native Windows speech requires WSL, Tcl/Tclx, `powershell.exe`, `wslpath`,
   SoX, and the .NET Framework C# compiler included with Windows.  Each speech
   engine also needs the corresponding separately licensed runtime described
